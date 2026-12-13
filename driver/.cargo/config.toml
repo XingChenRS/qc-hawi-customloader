@@ -1,0 +1,2 @@
+[target.aarch64-unknown-uefi]
+rustflags = ["-C", "link-arg=/SUBSYSTEM:EFI_BOOT_SERVICE_DRIVER"]

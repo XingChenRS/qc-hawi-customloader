@@ -1,0 +1,93 @@
+## @file FastbootLibRelease.inf
+# Minimal release FastbootLib using FastbootMainRelease.c ("FASTBOOTMODE" + Exit)
+# and excluding SfbHwDiag.c.
+##
+
+[Defines]
+  INF_VERSION                    = 0x00010006
+  BASE_NAME                      = FastbootLibRelease
+  FILE_GUID                      = 9588502a-5370-11e3-8631-d7c5951364c8
+  MODULE_TYPE                    = BASE
+  VERSION_STRING                 = 1.0
+  LIBRARY_CLASS                  = FastbootLib
+
+[BuildOptions.AARCH64]
+  GCC:*_*_*_CC_FLAGS = $(SDLLVM_COMPILE_ANALYZE) $(SDLLVM_ANALYZE_REPORT)
+
+[Sources]
+  FastbootMainRelease.c
+  UsbDescriptors.c
+  UsbSerial.c
+  FastbootResponse.c
+  FastbootCmds.c
+  PartitionTableUpdate.c
+  Board.c
+  ThreadStack.c
+  LinuxLoaderLib.c
+  ShutdownServices.c
+
+[BuildOptions]
+  GCC:*_*_*_CC_FLAGS = $(UBSAN_UEFI_GCC_FLAG_UNDEFINED)
+  GCC:*_*_*_CC_FLAGS = $(UBSAN_UEFI_GCC_FLAG_ALIGNMENT)
+  GCC:*_*_*_CC_FLAGS = $(LLVM_ENABLE_SAFESTACK) $(LLVM_SAFESTACK_USE_PTR) $(LLVM_SAFESTACK_COLORING)
+
+[Packages]
+  ArmPkg/ArmPkg.dec
+  EmbeddedPkg/EmbeddedPkg.dec
+  MdePkg/MdePkg.dec
+  MdeModulePkg/MdeModulePkg.dec
+  QcomModulePkg/QcomModulePkg.dec
+
+[LibraryClasses]
+  UefiApplicationEntryPoint
+  UefiLib
+  PcdLib
+  StackCanary
+  DebugLib
+  DevicePathLib
+  CompilerIntrinsicsLib
+
+[Protocols]
+  gEfiSimpleTextInProtocolGuid
+  gEfiSimpleTextInputExProtocolGuid
+  gEfiSimpleTextOutProtocolGuid
+  gEfiGraphicsOutputProtocolGuid
+  gEfiDevicePathProtocolGuid
+  gEfiBlockIoProtocolGuid
+  gEfiDiskIoProtocolGuid
+  gEfiPartitionRecordGuid
+  gEfiPartitionInfoProtocolGuid
+  gEfiUsbDeviceProtocolGuid
+  gEfiUsbfnIoProtocolGuid
+  gEfiMemCardInfoProtocolGuid
+  gEfiEraseBlockProtocolGuid
+  gEfiUbiFlasherProtocolGuid
+  gEfiKernelProtocolGuid
+  gQcomDisplayUtilsProtocolGuid
+  gEfiRamPartitionProtocolGuid
+  gEfiNandPartiGuidProtocolGuid
+
+[Guids]
+  gEfiUfsLU0Guid
+  gEfiUfsLU1Guid
+  gEfiUfsLU2Guid
+  gEfiUfsLU3Guid
+  gEfiUfsLU4Guid
+  gEfiUfsLU5Guid
+  gEfiUfsLU6Guid
+  gEfiUfsLU7Guid
+  gEfiBootImgPartitionGuid
+  gEfiRecoveryImgPartitionGuid
+  gQcomTokenSpaceGuid
+  gBlockIoRefreshGuid
+  gEfiNvme0Guid
+  gEfiNandUserPartitionGuid
+  gEfiEmmcUserPartitionGuid
+  gEfiPartitionTypeGuid
+  gEfiMiscPartitionGuid
+
+[FixedPcd]
+  gQcomTokenSpaceGuid.EnableMdtpSupport
+  gQcomTokenSpaceGuid.EnableBatteryVoltageCheck
+  gQcomTokenSpaceGuid.EnableMultiThreadFlash
+  gQcomTokenSpaceGuid.EnableDisplayMenu

@@ -1,46 +1,90 @@
 # qc-hawi-customloader
 
-TZ 内有一个 fail open：验 TA 的时候只要 hash 段不变，即使 seg 段异常也会当作成功通过。
-所以只要是非 PIL（xbl 验签）、经过 TZ 验签并加载的 TA（如 keymaster、uefisecapp）都可以被篡改。
+> **Author**: XingChenRS  
+> **License**: GNU AGPL-3.0-only (see [LICENSE](LICENSE)). Qualcomm `gbl_root_canoe`-derived files in `loader/` retain their upstream BSD-3-Clause terms.  
+> **Full development tree** (full Superfastboot / GOP menu / multiboot / Linux 7.4+ / UniXNU): [XingChenRS/sm8975-efiloader](https://github.com/XingChenRS/sm8975-efiloader)
 
-由此衍生出两种玩法：
+在 Qualcomm SM8975 (`Hawi`) 及同代设备上实现可定制 UEFI 启动链与极简 Android 启动修补（无签名树、无图形菜单、仅保留最小 Superfastboot 与动态特征 `MemPatchDrv` 驻留驱动）。
 
-1. **持久化解锁**：直接修改 keymaster，写入 RPMB 的 is unlocked 和 is critical unlocked，
-   从而实现持久化解锁。这种适用于小米、一加这类没有解锁二层验证的机型。
-2. **加载自定义 EFI**：通过 uefisecapp 修改 UEFI 变量 BootOrder/BootNext，让 OSLoader 在
-   加载 LinuxLoader（ABL，现名 android_esp）之前先加载任意 EFI。这个 EFI 随便找个地方放
-   就行，这里示例是 qmcs。
+## 原理概要
 
-由此可以实现伪回锁：自定义 EFI 给 LoadImage 挂一个驻留内存的 hook，返回到 LinuxLoader 时
-patch 两位，让 AVB 校验恒通过，以此实现不解锁 BL 启动任意分区。
+TZ 在校验非 PIL（经 TZ 验签加载）的 TA（如 `keymaster`、`uefisecapp`）时存在 fail-open：只要 hash 段不变，修改代码段仍可通过校验。由此衍生两种用法：
 
-同时基于 gbl root canoe 做了一版 superfastboot，这样即使像 vivo、红魔这种 BL 受限的机型，
-也不至于没有 fastboot 用。
+1. **持久化解锁（`keymaster`）**：修改 `keymaster` 写入 RPMB 的 `is_unlocked` / `is_critical_unlocked`（适用于无二层解锁校验的机型，如小米、一加）。
+2. **加载自定义 EFI（`uefisecapp` + `qmcs`）**：通过 `uefisecapp` 注入 `SecureBoot=0` 与 `BootNext` / `Boot####` 指向 `qmcs` 分区中的 `\EFI\Boot\BootMenu.efi`，使 OSLoader 在启动原厂 `LinuxLoader` 前先执行自定义 EFI。
 
-由于不解锁，所以 vivo 和红魔这类厂商的解锁二层校验机制（unlock2）就没有用武之地。
+## 预编译成品与脚本下载（GitHub Releases）
 
-由于我写的这版 EFI 是特征匹配 AVB 部分并处理的，在 hawi 这代是可以跨品牌通杀的。
+> **发布策略说明**：本仓库源码树仅跟踪干净源码与构建脚本；预编译镜像 `qmcs-release.img`、`BootMenu.efi`、`MemPatchDrv.efi` 以及主机侧 TA 补丁脚本 `keymaster-patcher.py`、`uefisecapp-patcher.py` 均统一发布于 **[GitHub Releases](https://github.com/XingChenRS/qc-hawi-customloader/releases)**，不再直接提交入 git 代码树。
 
-## 使用方法
+### 基本使用步骤
 
-UEfisecapp patch 脚本处理你的原机原版本 uefisecapp，然后刷入，当然在这之前你得有临时 root。
-同时再刷入 qmcs（存放 EFI），来实现伪回锁和 superfastboot。
+1. 从 [Releases](https://github.com/XingChenRS/qc-hawi-customloader/releases) 下载 `qmcs-release.img`、`uefisecapp-patcher.py`（及按需下载 `keymaster-patcher.py`）并核对 `SHA256SUMS.txt`。
+2. 在具备临时 root / 备份能力的环境下，**先完整备份原机原版本 `uefisecapp` / `keymaster` / `qmcs` 分区镜像**。
+3. 使用 `uefisecapp-patcher.py` 处理原机 `uefisecapp` 镜像并刷入，同时刷入 `qmcs-release.img` 到 `qmcs` 分区：
+   ```sh
+   python uefisecapp-patcher.py -i uefisecapp_a.img -p '\EFI\Boot\BootMenu.efi' -o uefisecapp_a.anyefi.img
+   ```
+4. 如需解锁 BL（适用于无二层校验机型），使用 `keymaster-patcher.py` 处理原机 `keymaster` 镜像并刷入；解锁完成后建议还原官方 `keymaster`，**但不要还原 `uefisecapp`**，否则 `BootOrder` 复原将不再加载 `qmcs` 中的自定义 EFI。
 
-解锁的话直接 keymaster patch 脚本处理原机 keymaster，刷入即可永久开锁。
+## 运行期行为
 
-最好还原一下官方的 keymaster，但是 **uefisecapp 不要还原**，不然 BootOrder 会复原，
-EFI 下一次不再启动，就砖机了。
+### 1. 最小 `BootMenu.efi`（`loader/`）
+- **正常启动（未按音量下）**：静默 1000 ms 检测窗口后加载并启动同分区 `\efisp\MemPatchDrv.efi` 驻留驱动，返回 `EFI_WARN_STALE_DATA` 移交原厂 `LinuxLoader`。
+- **按住音量下键**：进入极简 Superfastboot（屏显仅 `FASTBOOTMODE` 与唯一 `> Exit` 选项；忽略音量键，按电源键或主机执行 `fastboot oem exit` 安全退出且不加载驻留驱动）。
+- 已合入有界 USB TX 等待（3s 控制 / 10s 数据 / 2s 退出 + `AbortXfer` 排空）与 `Stop()` 优先的 DMA 缓冲释放顺序修复，避免主机提前断开导致 Superfastboot 假死。
 
-## 文件
+### 2. 跨机型动态特征驻留驱动 `MemPatchDrv.efi`（`driver/src/mempatch.rs`）
+驱动通过 hook `BootServices->LoadImage / StartImage` 在内存中解析原厂 `LinuxLoader` PE32+ `.text` 段，全路径 **fail-closed**（无匹配或歧义零写入），运行日志追加至 `\MEMPATCH.LOG`：
 
-| 文件 | 说明 |
-|---|---|
-| `keymaster-patcher.py` | keymaster 补丁：写入 RPMB 解锁状态（temporary / permanent，permanent 支持 ordinary / critical / relock 模板） |
-| `uefisecapp-patcher.py` | uefisecapp 补丁：注入 SecureBoot=0 与 BootNext/Boot#### 指向 `\EFI\Boot\BootMenu.efi`，不写 RPMB |
-| `qmcs-release.img` | 30 MiB 4K FAT12 qmcs 镜像：`EFI/Boot/BootMenu.efi`（最小 BootMenu + superfastboot）与 `efisp/MemPatchDrv.efi`（特征匹配 AVB 恒成功的驻留 hook） |
+1. **跨 OEM 通用 `AvbSlotVerify` 动态特征补丁**（已验证 RM12 SM8975、Honor SM8975、OnePlus 16）：
+   - 以 `and wRd, wRn, #1` + `mov w8,#1; mov w9,#0x39` + 标准 epilogue（`mov w0,wN; add sp; bl; ldp; autiasp; ret`）在 `±0x400` 窗口内唯一锚定；
+   - 改写 `allow` 位提取为 `mov wRd, #1`，改写返回值为 `mov w0, #0`，不解锁 BL 即可放行自定义镜像。
+2. **荣耀机型兼容补丁（默认开启，非荣耀机型严格 fail-closed 跳过）**：
+   - **`oeminfo` item 130 判定函数**：匹配 `mov w0,#0x82; mov w2,#0x180; bl; tbnz w0,#0x1f; mov w8,#1` 并回溯 `paciasp; sub sp,sp,#imm` 函数入口，改写为 `mov w0,#1; ret`；
+   - **`BootDetector` 校验失败路径**：匹配 `mov w0,wzr; bl; sub w8,w27,#3; cmp w8,#2` 及前 `0x80` 窗口内唯一 `mov w27,#6`，将局部状态码 `6 -> 3` 并 `NOP` 掉 `BootDetector` 调用，防止绕过 AVB wrapper 放行。
 
-补丁脚本用法以各自 `--help` 为准。
+## 源码目录结构
+
+```text
+.
+├── LICENSE                        # GNU AGPL-3.0-only (XingChenRS)
+├── README.md
+├── build_release.ps1              # 一键构建 BootMenu.efi / MemPatchDrv.efi 并打包 qmcs-release.img
+├── driver/                        # Rust (aarch64-unknown-uefi) MemPatchDrv 源码
+│   ├── .cargo/config.toml
+│   ├── Cargo.toml
+│   ├── Cargo.lock
+│   └── src/mempatch.rs
+├── loader/                        # 精简 EDK2 BootMenu & FastbootLibRelease 源码
+│   ├── LinuxLoader.c
+│   ├── LinuxLoaderRelease.inf
+│   ├── FastbootMainRelease.c
+│   ├── FastbootLibRelease.inf
+│   └── QcomModulePkgRelease.dsc
+└── tools/
+    ├── build_release_loader.bat   # 调用已打补丁的 gbl_root_canoe EDK2 树构建 BootMenu.efi
+    ├── pack_qmcs.py               # 30 MiB 4K 扇区 FAT12 打包与回读 SHA-256 校验
+    └── templates/qmcs_bpb_4k.bin  # 4K FAT12 BPB 模板
+```
+
+## 从源码构建
+
+### 仅构建驻留驱动 `MemPatchDrv.efi`（独立可编）
+需要 Rust toolchain 及 `aarch64-unknown-uefi` target：
+```powershell
+cd driver
+cargo build --release --target aarch64-unknown-uefi --bin mempatch
+```
+
+### 完整构建 `BootMenu.efi` + `MemPatchDrv.efi` + `qmcs-release.img`
+构建 `BootMenu.efi` 依赖已应用 [sm8975-efiloader](https://github.com/XingChenRS/sm8975-efiloader) 中 `loader/patches/sm8975-unified-loader.patch` 的 `gbl_root_canoe` (`71e6898e`) EDK2 源码树与 Android NDK Clang：
+```powershell
+$env:EFILOADER_REPO_ROOT = "C:\path\to\sm8975-efiloader"   # 或直接设置 $env:GBL_ROOT_CANOE
+.\build_release.ps1
+```
+产物将输出至本地 `out/`（已加入 `.gitignore`）。
 
 ## 注意
 
-仅供自有设备的研究与恢复用途。刷机有风险，操作前请保留原机分区镜像以便回滚。
+仅供自有设备的研究、开发与恢复用途。刷机存在风险，操作前请务必完整备份原厂分区镜像以便回滚。

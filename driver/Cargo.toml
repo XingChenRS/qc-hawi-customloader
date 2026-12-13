@@ -1,0 +1,22 @@
+[workspace]
+
+[package]
+name = "efiloader-driver"
+version = "0.3.0"
+edition = "2024"
+description = "Resident UEFI Boot Service Driver: makes LinuxLoader AVB verification succeed (release)"
+default-run = "mempatch"
+
+[[bin]]
+name = "mempatch"
+path = "src/mempatch.rs"
+
+[dependencies]
+uefi = { version = "0.41.0", features = ["alloc", "global_allocator", "panic_handler"] }
+uefi-raw = "0.17.0"
+
+[profile.release]
+opt-level = "s"
+lto = "thin"
+codegen-units = 1
+panic = "abort"

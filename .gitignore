@@ -1,0 +1,15 @@
+# Build outputs & packaged images (published via GitHub Releases, not tracked in git)
+/out/
+/driver/target/
+*.efi
+*.img
+*.pdb
+
+# Python / OS / editor noise
+__pycache__/
+*.pyc
+*.pyo
+*.log
+*.swp
+.DS_Store
+Thumbs.db
